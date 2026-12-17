@@ -7,6 +7,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.pawcare.dto.CreateStayRequest;
+import com.pawcare.dto.CompleteStayRequest;
+import com.pawcare.dto.DailyReportResponse;
 import com.pawcare.dto.RescheduleRequest;
 import com.pawcare.dto.RescheduleResponse;
 import com.pawcare.entity.RescheduleLog;
@@ -178,6 +180,138 @@ class StayServiceTest {
     assertEquals(400000, response.getTotalPrice());
     assertEquals("BOOKED", response.getStatus());
     verify(stayRepository).save(any(Stay.class));
+  }
+
+  @Test
+  void completeStayWithPaw10SavesDiscountAndFinalAmount() {
+    Stay stay = bookedStay();
+    stay.setId(2L);
+    stay.setNights(2);
+    stay.setTotalPrice(400000);
+    stay.setTotalFee(30000);
+    when(stayRepository.findById(2L)).thenReturn(Optional.of(stay));
+    when(stayRepository.save(stay)).thenReturn(stay);
+    CompleteStayRequest request = new CompleteStayRequest();
+    request.setLoyaltyCode("PAW10");
+
+    var response = stayService.complete(2L, request);
+
+    assertEquals("COMPLETED", response.getStatus());
+    assertEquals(40000, response.getDiscount());
+    assertEquals(390000, response.getFinalAmount());
+    verify(stayRepository).save(stay);
+  }
+
+  @Test
+  void completeStayWithoutLoyaltyCodeUsesZeroDiscount() {
+    Stay stay = bookedStay();
+    stay.setTotalPrice(400000);
+    stay.setTotalFee(20000);
+    when(stayRepository.findById(1L)).thenReturn(Optional.of(stay));
+    when(stayRepository.save(stay)).thenReturn(stay);
+
+    var response = stayService.complete(1L, new CompleteStayRequest());
+
+    assertEquals(0, response.getDiscount());
+    assertEquals(420000, response.getFinalAmount());
+  }
+
+  @Test
+  void completeRejectsInvalidLoyaltyCode() {
+    Stay stay = bookedStay();
+    when(stayRepository.findById(1L)).thenReturn(Optional.of(stay));
+    CompleteStayRequest request = new CompleteStayRequest();
+    request.setLoyaltyCode("INVALID");
+
+    ApiException exception = assertThrows(ApiException.class,
+        () -> stayService.complete(1L, request));
+    assertEquals(HttpStatus.BAD_REQUEST, exception.getStatus());
+  }
+
+  @Test
+  void completeRejectsPaw10ForOneNight() {
+    Stay stay = bookedStay();
+    stay.setNights(1);
+    when(stayRepository.findById(1L)).thenReturn(Optional.of(stay));
+    CompleteStayRequest request = new CompleteStayRequest();
+    request.setLoyaltyCode("PAW10");
+
+    ApiException exception = assertThrows(ApiException.class,
+        () -> stayService.complete(1L, request));
+    assertEquals(HttpStatus.BAD_REQUEST, exception.getStatus());
+  }
+
+  @Test
+  void completeRejectsCancelledAndCompletedStays() {
+    for (String status : List.of("CANCELLED", "COMPLETED")) {
+      Stay stay = bookedStay();
+      stay.setStatus(status);
+      when(stayRepository.findById(1L)).thenReturn(Optional.of(stay));
+      ApiException exception = assertThrows(ApiException.class,
+          () -> stayService.complete(1L, new CompleteStayRequest()));
+      assertEquals(HttpStatus.CONFLICT, exception.getStatus());
+    }
+  }
+
+  @Test
+  void completeReturnsNotFoundForMissingStay() {
+    when(stayRepository.findById(99L)).thenReturn(Optional.empty());
+
+    ApiException exception = assertThrows(ApiException.class,
+        () -> stayService.complete(99L, new CompleteStayRequest()));
+    assertEquals(HttpStatus.NOT_FOUND, exception.getStatus());
+  }
+
+  @Test
+  void reportDecember29SeparatesSmallAndLargeOccupancy() {
+    LocalDate date = LocalDate.parse("2026-12-29");
+    when(stayRepository.countByCheckInDateAndKennelTypeAndStatus(
+        date, "SMALL", "BOOKED")).thenReturn(2L);
+    when(stayRepository.countByCheckInDateAndKennelTypeAndStatus(
+        date, "LARGE", "BOOKED")).thenReturn(1L);
+    when(stayRepository.findByCheckInDateAndStatus(date, "COMPLETED")).thenReturn(List.of());
+
+    DailyReportResponse response = stayService.report("2026-12-29");
+
+    assertEquals(2L, response.getSmallUsedCapacity());
+    assertEquals(2L, response.getSmallAvailableCapacity());
+    assertEquals(1L, response.getLargeUsedCapacity());
+    assertEquals(3L, response.getLargeAvailableCapacity());
+  }
+
+  @Test
+  void reportDecember26OnlySumsCompletedStaysOnMatchingDate() {
+    LocalDate date = LocalDate.parse("2026-12-26");
+    Stay completed = bookedStay();
+    completed.setStatus("COMPLETED");
+    completed.setTotalPrice(500000);
+    completed.setTotalFee(30000);
+    completed.setDiscount(50000);
+    completed.setFinalAmount(480000);
+    Stay booked = bookedStay();
+    booked.setStatus("BOOKED");
+    booked.setTotalPrice(999999);
+    when(stayRepository.countByCheckInDateAndKennelTypeAndStatus(
+        date, "SMALL", "BOOKED")).thenReturn(3L);
+    when(stayRepository.countByCheckInDateAndKennelTypeAndStatus(
+        date, "LARGE", "BOOKED")).thenReturn(1L);
+    when(stayRepository.findByCheckInDateAndStatus(date, "COMPLETED"))
+        .thenReturn(List.of(completed));
+
+    DailyReportResponse response = stayService.report("2026-12-26");
+
+    assertEquals(1L, response.getCompletedCount());
+    assertEquals(500000L, response.getGrossTotalPrice());
+    assertEquals(30000L, response.getTotalFee());
+    assertEquals(50000L, response.getTotalDiscount());
+    assertEquals(480000L, response.getFinalAmountRevenue());
+  }
+
+  @Test
+  void reportRejectsInvalidDate() {
+    ApiException exception = assertThrows(ApiException.class,
+        () -> stayService.report("2026-02-30"));
+    assertEquals(HttpStatus.BAD_REQUEST, exception.getStatus());
   }
 
   @Test

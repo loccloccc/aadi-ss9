@@ -1,6 +1,8 @@
 package com.pawcare.service;
 
 import com.pawcare.dto.CreateStayRequest;
+import com.pawcare.dto.CompleteStayRequest;
+import com.pawcare.dto.DailyReportResponse;
 import com.pawcare.dto.RescheduleHistoryResponse;
 import com.pawcare.dto.RescheduleRequest;
 import com.pawcare.dto.RescheduleResponse;
@@ -143,6 +145,69 @@ public class StayService {
     }
     stay.setStatus("CANCELLED");
     return toResponse(stayRepository.save(stay));
+  }
+
+  @Transactional
+  public StayResponse complete(Long id, CompleteStayRequest request) {
+    Stay stay = stayRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Stay not found."));
+    if (!"BOOKED".equals(stay.getStatus())) {
+      throw new ApiException(HttpStatus.CONFLICT,
+          "Only BOOKED stays can be completed.");
+    }
+
+    String loyaltyCode = request == null || request.getLoyaltyCode() == null
+        ? null
+        : request.getLoyaltyCode().trim();
+    int discount = 0;
+    if (loyaltyCode == null || loyaltyCode.isEmpty()) {
+      discount = 0;
+    } else if (!"PAW10".equalsIgnoreCase(loyaltyCode)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid loyalty code.");
+    } else if (stay.getNights() == null || stay.getNights() < 2) {
+      throw new ApiException(HttpStatus.BAD_REQUEST,
+          "PAW10 requires at least 2 nights.");
+    } else {
+      discount = (int) Math.round(stay.getTotalPrice() * 0.10);
+      discount = Math.min(discount, 100000);
+    }
+
+    int totalFee = stay.getTotalFee() == null ? 0 : stay.getTotalFee();
+    stay.setDiscount(discount);
+    stay.setFinalAmount(stay.getTotalPrice() + totalFee - discount);
+    stay.setStatus("COMPLETED");
+    return toResponse(stayRepository.save(stay));
+  }
+
+  @Transactional(readOnly = true)
+  public DailyReportResponse report(String rawDate) {
+    LocalDate date = parseDate(rawDate);
+    long smallUsed = stayRepository.countByCheckInDateAndKennelTypeAndStatus(
+        date, "SMALL", "BOOKED");
+    long largeUsed = stayRepository.countByCheckInDateAndKennelTypeAndStatus(
+        date, "LARGE", "BOOKED");
+    List<Stay> completed = stayRepository.findByCheckInDateAndStatus(date, "COMPLETED");
+
+    DailyReportResponse response = new DailyReportResponse();
+    response.setDate(date);
+    response.setSmallUsedCapacity(smallUsed);
+    response.setSmallAvailableCapacity(Math.max(0, 4 - smallUsed));
+    response.setLargeUsedCapacity(largeUsed);
+    response.setLargeAvailableCapacity(Math.max(0, 4 - largeUsed));
+    response.setCompletedCount(completed.size());
+    response.setGrossTotalPrice(completed.stream()
+        .mapToLong(stay -> nullSafe(stay.getTotalPrice())).sum());
+    response.setTotalFee(completed.stream()
+        .mapToLong(stay -> nullSafe(stay.getTotalFee())).sum());
+    response.setTotalDiscount(completed.stream()
+        .mapToLong(stay -> nullSafe(stay.getDiscount())).sum());
+    response.setFinalAmountRevenue(completed.stream()
+        .mapToLong(stay -> nullSafe(stay.getFinalAmount())).sum());
+    return response;
+  }
+
+  private long nullSafe(Integer value) {
+    return value == null ? 0 : value;
   }
 
   @Transactional

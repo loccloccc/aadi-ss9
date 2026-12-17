@@ -1,6 +1,8 @@
 package com.pawcare.controller;
 
 import com.pawcare.dto.CreateStayRequest;
+import com.pawcare.dto.CompleteStayRequest;
+import com.pawcare.dto.DailyReportResponse;
 import com.pawcare.dto.RescheduleRequest;
 import com.pawcare.dto.RescheduleResponse;
 import com.pawcare.dto.StayResponse;
@@ -41,6 +43,18 @@ public class StayController {
   @PutMapping("/{id}/cancel")
   public StayResponse cancel(@PathVariable Long id) {
     return stayService.cancel(id);
+  }
+
+  @PutMapping("/{id}/complete")
+  public StayResponse complete(
+      @PathVariable Long id,
+      @RequestBody(required = false) CompleteStayRequest request) {
+    return stayService.complete(id, request);
+  }
+
+  @GetMapping("/report")
+  public DailyReportResponse report(@RequestParam String date) {
+    return stayService.report(date);
   }
 
   @PutMapping("/{id}/reschedule")

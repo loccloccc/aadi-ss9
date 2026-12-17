@@ -182,3 +182,22 @@ không thay thế kết nối/schema/persistence runtime MySQL.
 ## Kết luận Task 4
 
 3 lỗi nghiêm trọng được xác định trực tiếp từ diff là: (1) bỏ guard hủy trạng thái, (2) query capacity không phân loại kennel, (3) khối reschedule sai cơ sở phí và thiếu persistence/history nhất quán. Không có sửa code backend/frontend. `sample-agent.diff` không được chỉnh sửa.
+
+---
+
+## 11. Bằng chứng Problem 3 – Completion và Daily Report
+
+```text
+Lệnh build: C:\Gradle\gradle-8.14.9\bin\gradle.bat build
+Kết quả build cuối: BUILD SUCCESSFUL.
+JUnit: 30 tests (22 service + 8 controller), 0 failures, 0 errors, 0 skipped.
+
+Lệnh thử khởi động:
+C:\Gradle\gradle-8.14.9\bin\gradle.bat bootRun
+Kết quả: backend không khởi động được do MySQL trả Access denied
+for user 'root'@'localhost' (using password: NO).
+
+Các test Problem 3 hiện tại là unit/service với Mockito và controller MockMvc
+standalone; chưa có kết nối MySQL thành công nên không tuyên bố đã kiểm thử
+persistence/API với MySQL thật.
+```

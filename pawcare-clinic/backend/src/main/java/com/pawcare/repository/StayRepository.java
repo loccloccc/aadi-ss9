@@ -16,4 +16,6 @@ public interface StayRepository extends JpaRepository<Stay, Long> {
 
   long countByCheckInDateAndKennelTypeAndStatus(
       LocalDate checkInDate, String kennelType, String status);
+
+  List<Stay> findByCheckInDateAndStatus(LocalDate checkInDate, String status);
 }

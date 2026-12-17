@@ -11,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.pawcare.dto.CreateStayRequest;
+import com.pawcare.dto.CompleteStayRequest;
+import com.pawcare.dto.DailyReportResponse;
 import com.pawcare.dto.RescheduleRequest;
 import com.pawcare.dto.RescheduleResponse;
 import com.pawcare.dto.StayResponse;
@@ -107,5 +109,49 @@ class StayControllerTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.fee").value(60000))
         .andExpect(jsonPath("$.stay.id").value(1));
+  }
+
+  @Test
+  void completeReturnsOk() throws Exception {
+    StayResponse stay = new StayResponse();
+    stay.setId(2L);
+    stay.setStatus("COMPLETED");
+    stay.setDiscount(40000);
+    stay.setFinalAmount(390000);
+    when(stayService.complete(eq(2L), any(CompleteStayRequest.class))).thenReturn(stay);
+
+    mockMvc.perform(put("/api/stays/2/complete")
+            .contentType("application/json")
+            .content("{\"loyaltyCode\":\"PAW10\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("COMPLETED"))
+        .andExpect(jsonPath("$.discount").value(40000));
+  }
+
+  @Test
+  void reportReturnsDailyTotals() throws Exception {
+    DailyReportResponse report = new DailyReportResponse();
+    report.setSmallUsedCapacity(3);
+    report.setSmallAvailableCapacity(1);
+    report.setLargeUsedCapacity(1);
+    report.setLargeAvailableCapacity(3);
+    report.setCompletedCount(1);
+    when(stayService.report("2026-12-26")).thenReturn(report);
+
+    mockMvc.perform(get("/api/stays/report").param("date", "2026-12-26"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.smallUsedCapacity").value(3))
+        .andExpect(jsonPath("$.completedCount").value(1));
+  }
+
+  @Test
+  void reportInvalidDateReturnsError() throws Exception {
+    when(stayService.report("2026-02-30"))
+        .thenThrow(new ApiException(HttpStatus.BAD_REQUEST,
+            "Date must be a valid calendar date."));
+
+    mockMvc.perform(get("/api/stays/report").param("date", "2026-02-30"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").exists());
   }
 }

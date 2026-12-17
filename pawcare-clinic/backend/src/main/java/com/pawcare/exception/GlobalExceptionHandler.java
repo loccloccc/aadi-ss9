@@ -3,6 +3,7 @@ package com.pawcare.exception;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -18,5 +19,11 @@ public class GlobalExceptionHandler {
   public ResponseEntity<Map<String, String>> handleUnreadableMessage(
       HttpMessageNotReadableException exception) {
     return ResponseEntity.badRequest().body(Map.of("error", "Invalid request body."));
+  }
+
+  @ExceptionHandler(MissingServletRequestParameterException.class)
+  public ResponseEntity<Map<String, String>> handleMissingParameter(
+      MissingServletRequestParameterException exception) {
+    return ResponseEntity.badRequest().body(Map.of("error", "Report date is required."));
   }
 }
