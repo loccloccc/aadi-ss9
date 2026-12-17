@@ -61,3 +61,58 @@ Dán kết quả `git log --oneline`, `git diff --stat` (hoặc `git log --stat 
 ```text
 (Dán kết quả tại đây)
 ```
+
+---
+
+## 7. Bằng chứng Task 1 – Database và Backend Foundation
+
+```text
+Lệnh: C:\Gradle\gradle-8.14.9\bin\gradle.bat build
+Kết quả: BUILD SUCCESSFUL; 5 actionable tasks, 5 executed.
+
+Lệnh khởi động backend: C:\Gradle\gradle-8.14.9\bin\gradle.bat bootRun
+Kết quả: backend không khởi động được do kết nối MySQL mặc định bị từ chối
+quyền truy cập cho root@localhost (không dùng password).
+
+MySQL CLI không có trong PATH và Docker daemon không khả dụng trong phiên làm việc,
+nên init.sql và dữ liệu chạy thật chưa được thực thi/xác nhận trong Task này.
+```
+
+---
+
+## 8. Bằng chứng Task 2 – Problem 1: Order Management API
+
+```text
+Lệnh: C:\Gradle\gradle-8.14.9\bin\gradle.bat build
+Kết quả: BUILD SUCCESSFUL.
+Test JUnit: 10 tests, 0 failures, 0 errors, 0 skipped
+(6 service tests + 4 controller tests).
+
+Lệnh thử khởi động: C:\Gradle\gradle-8.14.9\bin\gradle.bat bootRun
+Kết quả: backend không khởi động được do MySQL trả Access denied
+for user 'root'@'localhost' (using password: NO).
+
+Do đó API không được tuyên bố đã kiểm thử với MySQL thật.
+Các test hiện tại kiểm thử service/repository boundary bằng Mockito
+và controller/mapping bằng MockMvc standalone, không thay thế kiểm thử MySQL runtime.
+```
+
+---
+
+## 9. Bằng chứng Task 3 – Problem 2: Reschedule Booking
+
+```text
+Lệnh: C:\Gradle\gradle-8.14.9\bin\gradle.bat build
+Kết quả lần build cuối: BUILD SUCCESSFUL.
+Test JUnit: 18 tests (13 service + 5 controller),
+0 failures, 0 errors, 0 skipped.
+
+Lệnh thử khởi động:
+C:\Gradle\gradle-8.14.9\bin\gradle.bat bootRun
+Kết quả: backend không khởi động được do MySQL trả Access denied
+for user 'root'@'localhost' (using password: NO).
+
+Do đó API reschedule và reschedule_logs chưa được tuyên bố đã kiểm thử
+với MySQL thật. Các test là unit/service và MockMvc standalone,
+không thay thế kết nối/schema/persistence runtime MySQL.
+```
