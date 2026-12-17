@@ -4,44 +4,120 @@
 - **Họ và tên:**
 - **Lớp:**
 - **Link repository GitHub:**
-- **Hệ điều hành:** (Windows / macOS)
-- **Phiên bản Java, Gradle, Node:**
+- **Hệ điều hành:** Windows
+- **Phiên bản Java, Gradle, Node:** Project toolchain Java 17; máy kiểm tra chạy Java/Launcher 25.0.5.1, Gradle 8.14.9, Node v26.13.1, npm 11.20.0
 
 ---
 
 ## 1. Tóm tắt quy trình AI-Driven & Tài liệu trong repository
-Liệt kê đường dẫn các tệp quy ước, phân tích/đặc tả và kế hoạch bạn đã tạo trong repository:
+Quy trình thực hiện được tổ chức theo trình tự: đọc quy tắc trong [AGENTS.md](AGENTS.md), đặc tả trong [docs/specs/pawcare.md](docs/specs/pawcare.md) và kế hoạch trong [docs/plans/pawcare.md](docs/plans/pawcare.md); kiểm tra cấu trúc backend/frontend/database; triển khai theo từng Problem; chạy build/test; đối chiếu diff và ghi bằng chứng phân biệt code review, unit test và runtime.
+
+Không tìm thấy một file đề bài gốc riêng trong workspace. Vì vậy phiếu này đối chiếu repository spec và plan, không tuyên bố đã đối chiếu một đề bài gốc không có trong thư mục.
+
+Tài liệu quy ước và triển khai chính:
 
 ```text
-(Ghi ngắn gọn tại đây)
+AGENTS.md
+docs/specs/pawcare.md
+docs/plans/pawcare.md
+sample-agent.diff
+pawcare-clinic/database/init.sql
+pawcare-clinic/backend/
+pawcare-clinic/frontend/
+submission.md
 ```
+
+AI-Driven được sử dụng để phân tích code và tài liệu, phát hiện thiếu/xung đột, tạo thay đổi có mục tiêu và kiểm tra build/diff; mọi kết luận runtime chỉ ghi theo output thực tế, không dùng unit test để thay thế MySQL/API runtime.
 
 ---
 
 ## 2. Bằng chứng chạy thật – Vấn đề 1 (Quản lý đơn cốt lõi: Danh sách, Lọc, Tạo đơn, Huỷ đơn)
-Dán đầu vào và kết quả chạy thực tế (cả ca thành công lẫn ca lỗi biên như tìm `" milo "`, trạng thái sai, đầy 4 chuồng, huỷ đơn đã huỷ):
+Implementation đã có trong backend và frontend:
+
+- `GET /api/stays`: lấy danh sách; repository hỗ trợ sắp xếp ID tăng dần.
+- `petName` trim ở service, fuzzy search không phân biệt hoa/thường ở repository.
+- `status` hỗ trợ BOOKED/CANCELLED/COMPLETED; status khác được validation.
+- `POST /api/stays`: validation tên, kennel, ngày và nights; SMALL 200.000/đêm, LARGE 250.000/đêm; capacity tối đa 4 đơn BOOKED/ngày/type.
+- `PUT /api/stays/{id}/cancel`: chỉ BOOKED được hủy, thiếu đơn 404, trạng thái khác 409, không xóa bản ghi.
+
+Kết quả kiểm thử thực tế:
 
 ```text
-(Dán kết quả tại đây)
+Lệnh backend: C:\Gradle\gradle-8.14.9\bin\gradle.bat test --rerun-tasks
+Kết quả: BUILD SUCCESSFUL.
+
+StayServiceTest: 22 tests, 0 failures, 0 errors, 0 skipped.
+StayControllerTest: 8 tests, 0 failures, 0 errors, 0 skipped.
+Tổng: 30 tests, 0 failures, 0 errors.
 ```
+
+Các test Problem 1 bao gồm tạo đơn SMALL/tính 400000, capacity đầy, ngày trước TODAY, cập nhật hủy, hủy trạng thái sai, missing 404 và controller list/status/create/cancel.
+
+Chưa kiểm chứng runtime MySQL/API Problem 1. `bootRun` không khởi động do MySQL trả `Access denied for user 'root'@'localhost' (using password: NO)`. Vì vậy chưa có HTTP status/response 201/200/400/404/409 thực tế từ server để ghi trong mục này; các behavior trên là kết luận code và unit/MockMvc test, không phải API runtime đã chạy.
 
 ---
 
 ## 3. Bằng chứng chạy thật – Vấn đề 2 (Đổi ngày nhận chuồng & Lịch sử đổi lịch)
-Dán đầu vào và kết quả chạy thực tế (phí 0%, phí 15%, phí 30%, chặn lần 3, chặn đầy 4 chỗ cùng loại, lịch sử đổi):
+Implementation đã có:
+
+- `PUT /api/stays/{id}/reschedule` với body `{ "newCheckInDate": "YYYY-MM-DD" }`.
+- Chỉ BOOKED, giới hạn tối đa 2 lần, ngày hợp lệ/khác ngày hiện tại/không trước TODAY, capacity destination theo ngày và kennel type.
+- `daysNotice = oldCheckInDate - TODAY`: >=3 miễn phí; 1–2 là 15% totalPrice; 0 là 30%; old date trước TODAY trả 409.
+- Cập nhật checkInDate, rescheduleCount, cộng totalFee.
+- Reschedule method có `@Transactional`, lưu stay và reschedule log trong cùng transaction.
+- Response có `stay`, `fee`, `history`.
+
+Kết quả test thực tế:
 
 ```text
-(Dán kết quả tại đây)
+Lệnh backend: C:\Gradle\gradle-8.14.9\bin\gradle.bat test --rerun-tasks
+Kết quả: BUILD SUCCESSFUL.
+
+StayServiceTest: 22 tests, 0 failures, 0 errors, 0 skipped.
+StayControllerTest: 8 tests, 0 failures, 0 errors, 0 skipped.
+
+Test reschedule đã chạy bao gồm:
+- fee 0%/15%/30%;
+- giới hạn lần thứ 3;
+- capacity đầy;
+- old date quá khứ;
+- lưu/cập nhật stay và history ở repository boundary;
+- controller response reschedule.
 ```
+
+Chưa kiểm chứng MySQL/API runtime. Không có output HTTP thực tế hoặc dữ liệu reschedule_logs trong MySQL thật để ghi là đã chạy. Một ví dụ 15% với TODAY 2026-12-20, old date 2026-12-22, totalPrice 400000 cho fee kỳ vọng 60000 chỉ là phép tính theo implementation/test, không phải response server đã nhận.
 
 ---
 
 ## 4. Bằng chứng chạy thật – Vấn đề 3 (Hoàn tất đơn với PAW10 & Báo cáo theo ngày)
-Dán đầu vào và kết quả chạy thực tế (hoàn tất đơn #2 có PAW10, từ chối mã sai/đơn 1 đêm, báo cáo ngày 2026-12-29 & 2026-12-26):
+Implementation đã có:
+
+- `PUT /api/stays/{id}/complete`, optional loyaltyCode.
+- Chỉ BOOKED được hoàn tất; missing 404; CANCELLED/COMPLETED 409.
+- Không mã = discount 0; PAW10 chỉ nights >=2; mã sai/PAW10 dưới 2 đêm 400.
+- PAW10 = 10% totalPrice, làm tròn số nguyên, cap 100000; finalAmount = totalPrice + totalFee - discount.
+- `GET /api/stays/report?date=YYYY-MM-DD`; occupancy SMALL/LARGE riêng; completedCount và các tổng completed revenue theo checkInDate.
+
+Kết quả test thực tế:
 
 ```text
-(Dán kết quả tại đây)
+Lệnh backend: C:\Gradle\gradle-8.14.9\bin\gradle.bat test --rerun-tasks
+Kết quả: BUILD SUCCESSFUL.
+
+StayServiceTest: 22 tests, 0 failures, 0 errors, 0 skipped.
+StayControllerTest: 8 tests, 0 failures, 0 errors, 0 skipped.
+
+Test Problem 3 đã chạy bao gồm:
+- PAW10/không mã;
+- mã sai và PAW10 một đêm;
+- CANCELLED/COMPLETED/missing;
+- report ngày 2026-12-29;
+- report ngày 2026-12-26;
+- occupancy và tổng completed;
+- ngày không hợp lệ.
 ```
+
+Chưa kiểm chứng MySQL/API runtime; chưa có response server thật cho hoàn tất/report. Ví dụ test PAW10 totalPrice 400000, totalFee 30000, discount 40000, finalAmount 390000 là assertion unit test, không phải output HTTP/MySQL runtime.
 
 ---
 
@@ -51,15 +127,51 @@ Dán đầu vào và kết quả chạy thực tế (hoàn tất đơn #2 có PA
 |---|---|---|---|
 | 1 | `sample-agent.diff`, `StayService.cancelStay`: đoạn kiểm tra `stay.getStatus() != StayStatus.BOOKED` bị xóa; code sau đó luôn `stay.setStatus(StayStatus.CANCELLED)`. | Hủy một đơn `CANCELLED` hoặc `COMPLETED` có thể ghi đè trạng thái thành `CANCELLED`, làm sai transition và dữ liệu báo cáo/occupancy. | Khôi phục kiểm tra trạng thái; chỉ đơn `BOOKED` mới được set `CANCELLED` và lưu, trạng thái khác trả HTTP 409; không tìm thấy trả 404. |
 | 2 | `sample-agent.diff`, `StayService.rescheduleStay`: `countByCheckInDateAndStatus(newDate, StayStatus.BOOKED)` thiếu `kennelType`, dùng tổng capacity của SMALL và LARGE. | Có thể từ chối đổi hợp lệ do capacity loại khác đầy, hoặc cho phép vượt giới hạn 4 của một loại kennel cụ thể, gây quá tải và occupancy sai. | Query theo cả ngày, `stay.kennelType` và trạng thái `BOOKED`, ví dụ `countByCheckInDateAndKennelTypeAndStatus(newDate, stay.getKennelType(), BOOKED)`, rồi so với 4 riêng cho SMALL/LARGE. |
-| 3 | `sample-agent.diff`, `StayService.rescheduleStay`: tính `daysBefore = DAYS.between(oldCheckInDate, newCheckInDate)` thay vì old date trừ `PAWCARE_TODAY`; không tạo/lưu `reschedule_logs` và không thấy `@Transactional` bao stay/history. | Phí có thể sai (ví dụ TODAY 2026-12-20, old 2026-12-22, new 2026-12-20: đề yêu cầu 15%, diff tính -2 và có thể rơi nhánh 0%); history rỗng/mất sau restart; lưu stay/history có thể nửa vẹn. | Tính `daysNotice = DAYS.between(PAWCARE_TODAY, oldCheckInDate)`, áp đúng nhánh 0/15%/30%; lưu reschedule log; đóng gói cập nhật stay và lưu history trong `@Transactional` để commit/rollback nhất quán. |
+| 3 | `sample-agent.diff`, `StayService.rescheduleStay`: tính `daysBefore = DAYS.between(oldCheckInDate, newDate)` thay vì old date trừ `PAWCARE_TODAY`; không tạo/lưu `reschedule_logs` và không thấy `@Transactional` bao stay/history. | Phí có thể sai cơ sở; history rỗng/không persistent; cập nhật stay/history có thể nửa vẹn. Ví dụ TODAY 2026-12-20, old 2026-12-22, new 2026-12-20: diff tính -2 và có thể rơi nhánh 0% thay vì đề bài daysNotice=2 và fee 15%. | Tính fee theo oldCheckInDate-TODAY, áp đúng nhánh, lưu reschedule_logs và dùng transaction bao cập nhật stay/history. |
 
 ---
 
 ## 6. Rà soát thay đổi, Build React & Lịch sử Git
-Dán kết quả `git log --oneline`, `git diff --stat` (hoặc `git log --stat -n 3`), `git status` và kết quả `npm run build` ở `frontend/`:
+Git log mới nhất:
 
 ```text
-(Dán kết quả tại đây)
+a597323 feat: add stay completion and daily report UI
+853e2c1 feat: add stay cancellation and rescheduling UI
+0e3d78e feat: integrate stay creation and listing frontend
+075a181 feat: implement stay completion and daily report
+7bcdec7 docs: document sample agent diff review
+c83014c feat: implement stay management and rescheduling
+209c3a4 docs: add PawCare agent rules spec and plan
+52e4814 chore: initial starter kit
+```
+
+Frontend build thực tế:
+
+```text
+Lệnh: cd pawcare-clinic/frontend && npm run build
+Kết quả: vite build thành công; 31 modules transformed.
+Tạo index.html và bundle assets.
+```
+
+Backend build/test thực tế:
+
+```text
+C:\Gradle\gradle-8.14.9\bin\gradle.bat test build
+Kết quả: BUILD SUCCESSFUL.
+
+C:\Gradle\gradle-8.14.9\bin\gradle.bat test --rerun-tasks
+Kết quả: 30 tests, 0 failures, 0 errors.
+```
+
+Trạng thái Git kiểm tra:
+
+```text
+git status --short:
+ M submission.md
+
+submission.md đang modified; working tree không được tuyên bố clean.
+git diff --check: không có whitespace error; có cảnh báo line-ending LF→CRLF ở working copy.
+git diff -- sample-agent.diff: không có thay đổi.
 ```
 
 ---
@@ -67,15 +179,25 @@ Dán kết quả `git log --oneline`, `git diff --stat` (hoặc `git log --stat 
 ## 7. Bằng chứng Task 1 – Database và Backend Foundation
 
 ```text
-Lệnh: C:\Gradle\gradle-8.14.9\bin\gradle.bat build
-Kết quả: BUILD SUCCESSFUL; 5 actionable tasks, 5 executed.
+Database/init.sql:
+- tạo/cập nhật bảng stays và các cột total_fee, reschedule_count, discount, final_amount;
+- tạo reschedule_logs;
+- seed/giữ 9 đơn mẫu bằng điều kiện không trùng.
 
-Lệnh khởi động backend: C:\Gradle\gradle-8.14.9\bin\gradle.bat bootRun
-Kết quả: backend không khởi động được do kết nối MySQL mặc định bị từ chối
-quyền truy cập cho root@localhost (không dùng password).
+Backend foundation:
+- Entity/Repository Stay và RescheduleLog;
+- application cấu hình datasource/JPA và pawcare.today.
 
-MySQL CLI không có trong PATH và Docker daemon không khả dụng trong phiên làm việc,
-nên init.sql và dữ liệu chạy thật chưa được thực thi/xác nhận trong Task này.
+Lệnh build:
+C:\Gradle\gradle-8.14.9\bin\gradle.bat test build
+Kết quả: BUILD SUCCESSFUL.
+
+Lệnh khởi động:
+C:\Gradle\gradle-8.14.9\bin\gradle.bat bootRun
+Kết quả: thất bại; MySQL trả Access denied for user 'root'@'localhost'
+(using password: NO).
+
+Schema/seed/MySQL runtime, health và persistence restart chưa kiểm chứng.
 ```
 
 ---
@@ -83,18 +205,24 @@ nên init.sql và dữ liệu chạy thật chưa được thực thi/xác nhậ
 ## 8. Bằng chứng Task 2 – Problem 1: Order Management API
 
 ```text
-Lệnh: C:\Gradle\gradle-8.14.9\bin\gradle.bat build
-Kết quả: BUILD SUCCESSFUL.
-Test JUnit: 10 tests, 0 failures, 0 errors, 0 skipped
-(6 service tests + 4 controller tests).
+Các API implementation:
+GET /api/stays
+POST /api/stays
+PUT /api/stays/{id}/cancel
 
-Lệnh thử khởi động: C:\Gradle\gradle-8.14.9\bin\gradle.bat bootRun
-Kết quả: backend không khởi động được do MySQL trả Access denied
+Kết quả kiểm thử mới nhất:
+C:\Gradle\gradle-8.14.9\bin\gradle.bat test --rerun-tasks
+BUILD SUCCESSFUL.
+StayServiceTest: 22 tests.
+StayControllerTest: 8 tests.
+Tổng: 30 tests, 0 failures, 0 errors.
+
+Các test thuộc Problem 1 bao gồm create, capacity, date, cancel
+và controller list/status/create/cancel.
+
+Chưa có MySQL/API runtime: bootRun bị Access denied
 for user 'root'@'localhost' (using password: NO).
-
-Do đó API không được tuyên bố đã kiểm thử với MySQL thật.
-Các test hiện tại kiểm thử service/repository boundary bằng Mockito
-và controller/mapping bằng MockMvc standalone, không thay thế kiểm thử MySQL runtime.
+Các test trên không thay thế kiểm thử HTTP/MySQL thật.
 ```
 
 ---
@@ -102,102 +230,74 @@ và controller/mapping bằng MockMvc standalone, không thay thế kiểm thử
 ## 9. Bằng chứng Task 3 – Problem 2: Reschedule Booking
 
 ```text
-Lệnh: C:\Gradle\gradle-8.14.9\bin\gradle.bat build
-Kết quả lần build cuối: BUILD SUCCESSFUL.
-Test JUnit: 18 tests (13 service + 5 controller),
-0 failures, 0 errors, 0 skipped.
+API implementation:
+PUT /api/stays/{id}/reschedule
 
-Lệnh thử khởi động:
-C:\Gradle\gradle-8.14.9\bin\gradle.bat bootRun
-Kết quả: backend không khởi động được do MySQL trả Access denied
-for user 'root'@'localhost' (using password: NO).
+Kết quả kiểm thử mới nhất:
+C:\Gradle\gradle-8.14.9\bin\gradle.bat test --rerun-tasks
+BUILD SUCCESSFUL.
+StayServiceTest: 22 tests.
+StayControllerTest: 8 tests.
+Tổng: 30 tests, 0 failures, 0 errors.
 
-Do đó API reschedule và reschedule_logs chưa được tuyên bố đã kiểm thử
-với MySQL thật. Các test là unit/service và MockMvc standalone,
-không thay thế kết nối/schema/persistence runtime MySQL.
+Test reschedule bao gồm fee 0/15/30%, giới hạn lần, capacity,
+old date quá khứ, repository boundary và controller response.
+
+Chưa có MySQL/API runtime hoặc persistence reschedule_logs thật:
+bootRun bị Access denied for user 'root'@'localhost'
+(using password: NO).
 ```
 
 ---
 
 ## 10. Task 4 – Phản biện `sample-agent.diff`
 
-Đã đối chiếu toàn bộ nội dung [sample-agent.diff](/D:/RA/AIDD/student-pack/starter-kit/starter-kit/sample-agent.diff) với:
-- [AGENTS.md](/D:/RA/AIDD/student-pack/starter-kit/starter-kit/AGENTS.md)
-- [đặc tả PawCare](/D:/RA/AIDD/student-pack/starter-kit/starter-kit/docs/specs/pawcare.md)
-- [kế hoạch PawCare](/D:/RA/AIDD/student-pack/starter-kit/starter-kit/docs/plans/pawcare.md)
-- code backend hiện tại tại [StayService.java](/D:/RA/AIDD/student-pack/starter-kit/starter-kit/pawcare-clinic/backend/src/main/java/com/pawcare/service/StayService.java)
+Đã đối chiếu toàn bộ nội dung [sample-agent.diff](sample-agent.diff) với [AGENTS.md](AGENTS.md), [docs/specs/pawcare.md](docs/specs/pawcare.md), [docs/plans/pawcare.md](docs/plans/pawcare.md) và code backend hiện tại.
 
 ### Lỗi 1 – `cancelStay` cho phép hủy lại đơn không ở trạng thái BOOKED
 
-**Vị trí:** `sample-agent.diff`, hunks đầu, `backend/src/main/java/com/pawcare/service/StayService.java`, phương thức `cancelStay`, các dòng diff mới tương ứng khoảng 6-13. Trong diff, đoạn kiểm tra trạng thái:
-`if (stay.getStatus() != StayStatus.BOOKED) ...` bị xóa; sau đó code luôn đặt `StayStatus.CANCELLED`.
+**Vị trí:** `sample-agent.diff`, hunks đầu, `StayService.cancelStay`, diff xóa check `stay.getStatus() != StayStatus.BOOKED` rồi luôn set `StayStatus.CANCELLED`.
 
-**Code đang làm sai điều gì:** `cancelStay` không còn chặn `CANCELLED` và `COMPLETED`; mọi đơn được tìm thấy đều được ghi đè thành `CANCELLED`.
+**Code đang làm sai:** CANCELLED/COMPLETED có thể được ghi đè thành CANCELLED thay vì bị từ chối.
 
-**Vì sao nghiêm trọng:** Đặc tả bắt buộc chỉ đơn `BOOKED` mới được hủy; `CANCELLED`/`COMPLETED` hủy lại phải trả HTTP 409. Đây là vi phạm trực tiếp transition trạng thái và có thể làm sai trạng thái kinh doanh.
+**Vì sao nghiêm trọng:** Vi phạm transition trạng thái, có thể làm sai occupancy và báo cáo.
 
-**Tình huống thực tế:** Staff gọi hủy một đơn đã `COMPLETED`.
+**Tình huống thực tế:** Staff gọi hủy một đơn đã COMPLETED.
 
-**Hậu quả:** Đơn hoàn tất bị chuyển ngược về `CANCELLED`, dữ liệu báo cáo/đơn hàng không nhất quán, occupancy và kết quả tài chính có thể bị tính sai; API không còn phản ánh trạng thái hợp lệ.
+**Hậu quả:** Dữ liệu trạng thái/báo cáo không nhất quán.
 
-**Cách sửa đúng:** Khôi phục check trước khi đổi trạng thái:
-`if (stay.getStatus() != StayStatus.BOOKED) throw 409`; chỉ khi `BOOKED` mới set `CANCELLED` và lưu. Trả 404 nếu không tìm thấy.
+**Cách sửa:** Khôi phục check chỉ BOOKED được hủy; trạng thái khác 409, thiếu 404.
 
 ### Lỗi 2 – Capacity reschedule gộp SMALL và LARGE
 
-**Vị trí:** `sample-agent.diff`, hunks reschedule, `StayService.rescheduleStay`, đoạn:
-`countByCheckInDateAndStatus(newDate, StayStatus.BOOKED)` và `usedCapacity >= MAX_CAPACITY_PER_TYPE`.
+**Vị trí:** `sample-agent.diff`, `StayService.rescheduleStay`, `countByCheckInDateAndStatus(newDate, StayStatus.BOOKED)` không lọc `kennelType`.
 
-**Code đang làm sai điều gì:** Repository query chỉ lọc theo ngày và trạng thái, không lọc `kennelType` của đơn hiện tại. Điểm chặn này dùng tổng đơn `BOOKED` của cả SMALL và LARGE cho cùng ngày như một capacity chung.
+**Code đang làm sai:** Tổng capacity hai loại được dùng như một ngưỡng chung.
 
-**Vì sao nghiêm trọng:** Đề bài quy định capacity riêng cho mỗi `(check-in date, kennel type)`, mỗi loại tối đa 4. Query diff không biểu diễn điều kiện loại chuồng.
+**Vì sao nghiêm trọng:** Có thể từ chối hợp lệ hoặc cho phép vượt capacity riêng của một loại.
 
-**Tình huống thực tế:** Ngày X đã có 4 đơn LARGE `BOOKED`, nhưng đơn SMALL muốn đổi sang ngày X. Query tổng có thể từ chối sai dù capacity SMALL còn trống; ngược lại 3 SMALL + 2 LARGE = 5 có thể làm logic tổng sai theo giới hạn từng loại.
+**Tình huống thực tế:** SMALL đổi sang ngày đã đầy LARGE nhưng còn chỗ SMALL; hoặc tổng đơn của hai loại làm sai giới hạn từng loại.
 
-**Hậu quả:** Từ chối đặt đổi lịch hợp lệ hoặc cho phép vượt capacity của một loại cụ thể, làm sai occupancy và dẫn đến quá tải chuồng.
+**Hậu quả:** Occupancy/cho phép đặt sai.
 
-**Cách sửa đúng:** Query theo cả ngày, kennel type và trạng thái, ví dụ `countByCheckInDateAndKennelTypeAndStatus(newDate, stay.getKennelType(), BOOKED)`, rồi so với 4; SMALL và LARGE phải được kiểm tra độc lập.
+**Cách sửa:** Count theo ngày + kennelType + status và so với 4 riêng từng loại.
 
-### Lỗi 3 – Khối reschedule không tuân thủ cơ sở phí và tính nhất quán lịch sử
+### Lỗi 3 – Khối reschedule sai cơ sở phí và tính nhất quán lịch sử
 
-**Vị trí:** `sample-agent.diff`, `StayService.rescheduleStay`, đoạn tính phí:
-`daysBefore = ChronoUnit.DAYS.between(stay.getCheckInDate(), newDate)`; sau đó cập nhật stay và `return new RescheduleResponse(stay, fee, List.of())`.
+**Vị trí:** `sample-agent.diff`, `StayService.rescheduleStay`, `daysBefore = ChronoUnit.DAYS.between(oldCheckInDate, newCheckInDate)` và `RescheduleResponse(..., List.of())`.
 
-**Code đang làm sai điều gì:** Có ba vi phạm riêng trong khối reschedule:
+**Code đang làm sai:** Có ba vi phạm:
 
-1. **Sai cơ sở tính phí:** Diff tính `oldCheckInDate -> newCheckInDate`, trong khi đề bài bắt buộc tính `daysNotice = oldCheckInDate - PAWCARE_TODAY`. Ví dụ ngắn: với `PAWCARE_TODAY = 2026-12-20`, `oldCheckInDate = 2026-12-22`, `newCheckInDate = 2026-12-20`, đề bài cho `daysNotice = 2`, vì vậy fee = 15% `totalPrice`; diff tính `ChronoUnit.DAYS.between(oldDate, newDate) = -2`, rơi vào nhánh mặc định 0% thay vì 15%.
+1. Phí tính theo oldDate-newDate thay vì oldDate-TODAY.
+2. Không lưu reschedule_logs/history persistent.
+3. Không thấy transaction bao stay và history.
 
-2. **Không lưu history:** Diff không tạo/lưu bản ghi `reschedule_logs`, không có repository history và trả `List.of()` thay vì lịch sử persistent.
+**Vì sao nghiêm trọng:** Phí có thể sai, lịch sử thiếu/sau restart không có, cập nhật stay/history có thể nửa vẹn.
 
-3. **Không bảo đảm transaction:** Diff không thể hiện `@Transactional` bao quát cập nhật stay và lưu history; việc lưu stay/history không được bảo đảm nhất quán trong cùng transaction.
+**Tình huống thực tế:** TODAY 2026-12-20, old 2026-12-22, new 2026-12-20: đề bài daysNotice=2 và fee 15%; diff tính -2 và có thể rơi nhánh 0%.
 
-**Vì sao nghiêm trọng:** Tính phí sai làm sai số tiền mà nhân viên thu hoặc báo cáo; thiếu history làm mất audit trail sau restart; thiếu transaction có thể để stay đổi ngày nhưng history không được lưu, hoặc ngược lại tạo dữ liệu nửa vẹn.
+**Hậu quả:** Thu phí sai, audit/history thiếu, dữ liệu nửa vẹn.
 
-**Tình huống thực tế:** Nhân viên đổi một đơn có ngày nhận 2026-12-22 sang ngày hôm nay 2026-12-20. Theo đề bài đơn phải chịu 15% `totalPrice`, nhưng diff có thể ghi fee 0 do oldDate-newDate là -2 và rơi nhánh mặc định.
+**Cách sửa:** Tính theo oldDate-TODAY, áp fee 0/15/30 đúng, lưu reschedule_log đầy đủ và transaction cho stay/history.
 
-**Hậu quả:** Người dùng bị tính sai phí, dữ liệu lịch sử thay đổi thiếu hoặc rỗng, và cập nhật đơn có thể không khớp với history sau lỗi hệ thống/restart.
-
-**Cách sửa đúng:** Tính `daysNotice = ChronoUnit.DAYS.between(today, oldCheckInDate)` từ cấu hình `pawcare.today`; reject old date < TODAY, áp đúng nhánh >=3 là 0, 1-2 là 15%, 0 là 30%, làm tròn integer VND. Bổ sung lưu history bắt buộc với old/new/daysNotice/fee/actionDate. Bao `@Transactional` quanh cập nhật stay và lưu history để cả hai commit/rollback cùng nhau, rồi truy xuất history đầy đủ để trả response.
-
-## Kết luận Task 4
-
-3 lỗi nghiêm trọng được xác định trực tiếp từ diff là: (1) bỏ guard hủy trạng thái, (2) query capacity không phân loại kennel, (3) khối reschedule sai cơ sở phí và thiếu persistence/history nhất quán. Không có sửa code backend/frontend. `sample-agent.diff` không được chỉnh sửa.
-
----
-
-## 11. Bằng chứng Problem 3 – Completion và Daily Report
-
-```text
-Lệnh build: C:\Gradle\gradle-8.14.9\bin\gradle.bat build
-Kết quả build cuối: BUILD SUCCESSFUL.
-JUnit: 30 tests (22 service + 8 controller), 0 failures, 0 errors, 0 skipped.
-
-Lệnh thử khởi động:
-C:\Gradle\gradle-8.14.9\bin\gradle.bat bootRun
-Kết quả: backend không khởi động được do MySQL trả Access denied
-for user 'root'@'localhost' (using password: NO).
-
-Các test Problem 3 hiện tại là unit/service với Mockito và controller MockMvc
-standalone; chưa có kết nối MySQL thành công nên không tuyên bố đã kiểm thử
-persistence/API với MySQL thật.
-```
+`sample-agent.diff` không được sửa.
