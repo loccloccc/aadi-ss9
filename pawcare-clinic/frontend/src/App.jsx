@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 const INITIAL_FORM = {
   petName: "",
@@ -58,6 +58,35 @@ export default function App() {
   const [loadingStays, setLoadingStays] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const staysRequestSequence = useRef(0);
+  const latestPetNameFilter = useRef("");
+  const latestStatusFilter = useRef("");
+  const stayOperationsRef = useRef(new Set());
+  const [stayOperations, setStayOperations] = useState({});
+  const [rescheduleStayId, setRescheduleStayId] = useState(null);
+  const [newCheckInDate, setNewCheckInDate] = useState("");
+  const [historyStayId, setHistoryStayId] = useState(null);
+  const [historyByStayId, setHistoryByStayId] = useState({});
+  const [feeByStayId, setFeeByStayId] = useState({});
+
+  function beginStayOperation(stayId, operation) {
+    if (stayOperationsRef.current.has(stayId)) return false;
+    stayOperationsRef.current.add(stayId);
+    setStayOperations((current) => ({ ...current, [stayId]: operation }));
+    return true;
+  }
+
+  function endStayOperation(stayId) {
+    stayOperationsRef.current.delete(stayId);
+    setStayOperations((current) => {
+      const next = { ...current };
+      delete next[stayId];
+      return next;
+    });
+  }
+
+  function refreshLatestStays() {
+    return loadStays(latestPetNameFilter.current, latestStatusFilter.current);
+  }
 
   async function loadStays(petName = "", status = "") {
     const requestSequence = ++staysRequestSequence.current;
@@ -124,7 +153,64 @@ export default function App() {
 
   function handleStatusChange(status) {
     setStatusFilter(status);
-    loadStays(petNameFilter, status);
+    latestStatusFilter.current = status;
+    loadStays(latestPetNameFilter.current, status);
+  }
+
+  async function handleCancel(stay) {
+    if (!window.confirm(`Xác nhận hủy đơn lưu trú #${stay.id}?`)) return;
+    if (!beginStayOperation(stay.id, "cancel")) return;
+    setBanner(null);
+    try {
+      await apiFetch(`/api/stays/${stay.id}/cancel`, { method: "PUT" });
+      setBanner({ type: "ok", text: `Đã hủy đơn lưu trú #${stay.id}.` });
+      await refreshLatestStays();
+    } catch (error) {
+      setBanner({ type: "err", text: error.message });
+    } finally {
+      endStayOperation(stay.id);
+    }
+  }
+
+  function openReschedule(stay) {
+    if (stayOperationsRef.current.has(stay.id)) return;
+    setRescheduleStayId(stay.id);
+    setNewCheckInDate("");
+  }
+
+  async function handleReschedule(event, stayId) {
+    event.preventDefault();
+    if (!beginStayOperation(stayId, "reschedule")) return;
+    if (!newCheckInDate) {
+      endStayOperation(stayId);
+      setBanner({ type: "err", text: "Vui lòng chọn ngày nhận mới." });
+      return;
+    }
+    setBanner(null);
+    try {
+      const data = await apiFetch(`/api/stays/${stayId}/reschedule`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ newCheckInDate }),
+      });
+      const history = Array.isArray(data?.history) ? data.history : [];
+      setHistoryByStayId((current) => ({ ...current, [stayId]: history }));
+      setFeeByStayId((current) => ({
+        ...current,
+        [stayId]: data?.fee ?? null,
+      }));
+      setHistoryStayId(stayId);
+      setRescheduleStayId(null);
+      setBanner({
+        type: "ok",
+        text: `Đổi lịch thành công. Phí lần đổi: ${formatVnd(data?.fee)}.`,
+      });
+      await refreshLatestStays();
+    } catch (error) {
+      setBanner({ type: "err", text: error.message });
+    } finally {
+      endStayOperation(stayId);
+    }
   }
 
   return (
@@ -182,13 +268,18 @@ export default function App() {
           className="filter-row"
           onSubmit={(event) => {
             event.preventDefault();
+            latestPetNameFilter.current = petNameFilter;
+            latestStatusFilter.current = statusFilter;
             loadStays(petNameFilter, statusFilter);
           }}
         >
           <input
             placeholder="Tìm theo tên thú cưng..."
             value={petNameFilter}
-            onChange={(event) => setPetNameFilter(event.target.value)}
+            onChange={(event) => {
+              setPetNameFilter(event.target.value);
+              latestPetNameFilter.current = event.target.value;
+            }}
           />
           <select value={statusFilter} onChange={(event) => handleStatusChange(event.target.value)}>
             <option value="">Tất cả trạng thái</option>
@@ -213,32 +304,126 @@ export default function App() {
                 <th>Phí đổi</th>
                 <th>Số lần đổi</th>
                 <th>Trạng thái</th>
+                <th>Thao tác</th>
               </tr>
             </thead>
             <tbody>
               {loadingStays ? (
-                <tr><td colSpan="10" className="table-message">Đang tải dữ liệu...</td></tr>
+                <tr><td colSpan="11" className="table-message">Đang tải dữ liệu...</td></tr>
               ) : stays.length === 0 ? (
-                <tr><td colSpan="10" className="table-message">Không có đơn lưu trú phù hợp.</td></tr>
+                <tr><td colSpan="11" className="table-message">Không có đơn lưu trú phù hợp.</td></tr>
               ) : (
                 stays.map((stay) => (
-                  <tr key={stay.id ?? `${stay.petName}-${stay.checkInDate}`}>
-                    <td>{stay.id ?? "-"}</td>
-                    <td>{stay.petName ?? "-"}</td>
-                    <td>{stay.ownerName ?? "-"}</td>
-                    <td>{stay.kennelType ?? "-"}</td>
-                    <td>{stay.checkInDate ?? "-"}</td>
-                    <td>{stay.nights ?? "-"}</td>
-                    <td>{formatVnd(stay.totalPrice)}</td>
-                    <td>{formatVnd(stay.totalFee)}</td>
-                    <td>{stay.rescheduleCount ?? 0}</td>
-                    <td><span className={`status ${String(stay.status || "").toLowerCase()}`}>{stay.status ?? "-"}</span></td>
-                  </tr>
+                  <Fragment key={stay.id ?? `${stay.petName}-${stay.checkInDate}`}>
+                    <tr>
+                      <td>{stay.id ?? "-"}</td>
+                      <td>{stay.petName ?? "-"}</td>
+                      <td>{stay.ownerName ?? "-"}</td>
+                      <td>{stay.kennelType ?? "-"}</td>
+                      <td>{stay.checkInDate ?? "-"}</td>
+                      <td>{stay.nights ?? "-"}</td>
+                      <td>{formatVnd(stay.totalPrice)}</td>
+                      <td>{formatVnd(stay.totalFee)}</td>
+                      <td>{stay.rescheduleCount ?? 0}</td>
+                      <td><span className={`status ${String(stay.status || "").toLowerCase()}`}>{stay.status ?? "-"}</span></td>
+                      <td>
+                        {stay.status === "BOOKED" ? (
+                          <div className="action-buttons">
+                            <button
+                              type="button"
+                              className="secondary"
+                              onClick={() => handleCancel(stay)}
+                              disabled={Boolean(stayOperations[stay.id])}
+                            >
+                              {stayOperations[stay.id] === "cancel" ? "Đang hủy..." : "Hủy"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openReschedule(stay)}
+                              disabled={(stay.rescheduleCount ?? 0) >= 2 || Boolean(stayOperations[stay.id])}
+                            >
+                              Đổi lịch
+                            </button>
+                          </div>
+                        ) : (
+                          <span>-</span>
+                        )}
+                        <button
+                          type="button"
+                          className="history-button"
+                          onClick={() => setHistoryStayId(historyStayId === stay.id ? null : stay.id)}
+                        >
+                          Lịch sử
+                        </button>
+                      </td>
+                    </tr>
+                    {rescheduleStayId === stay.id && (
+                      <tr>
+                        <td colSpan="11">
+                          <form
+                            className="reschedule-inline"
+                            onSubmit={(event) => handleReschedule(event, stay.id)}
+                          >
+                            <label htmlFor={`reschedule-${stay.id}`}>Ngày nhận mới</label>
+                            <input
+                              id={`reschedule-${stay.id}`}
+                              type="date"
+                              min={today !== "..." ? today : undefined}
+                              value={newCheckInDate}
+                              onChange={(event) => setNewCheckInDate(event.target.value)}
+                              required
+                            />
+                            <button type="submit" disabled={stayOperations[stay.id] === "reschedule"}>
+                              {stayOperations[stay.id] === "reschedule" ? "Đang đổi..." : "Xác nhận đổi lịch"}
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary"
+                              onClick={() => setRescheduleStayId(null)}
+                              disabled={Boolean(stayOperations[stay.id])}
+                            >
+                              Hủy
+                            </button>
+                          </form>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))
               )}
             </tbody>
           </table>
         </div>
+
+        {historyStayId !== null && (
+          <div className="history-panel">
+            <h4>Lịch sử đổi lịch đơn #{historyStayId}</h4>
+            {feeByStayId[historyStayId] !== undefined && (
+              <p className="history-fee">
+                Phí đổi lịch lần gần nhất: {formatVnd(feeByStayId[historyStayId])}
+              </p>
+            )}
+            {Array.isArray(historyByStayId[historyStayId]) &&
+            historyByStayId[historyStayId].length > 0 ? (
+              <div className="history-list">
+                {historyByStayId[historyStayId].map((item, index) => (
+                  <div className="history-item" key={`${item.oldDate}-${item.newDate}-${item.actionDate}-${index}`}>
+                    <strong>
+                      {item.oldDate ?? "-"} → {item.newDate ?? "-"}
+                    </strong>
+                    <span>Thông báo: {item.daysNotice ?? "-"} ngày</span>
+                    <span>Phí: {formatVnd(item.fee)}</span>
+                    <span>Ngày xử lý: {item.actionDate ?? "-"}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="history-empty">
+                Chưa có lịch sử đổi lịch được tải trong phiên hiện tại.
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
