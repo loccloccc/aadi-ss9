@@ -67,6 +67,14 @@ export default function App() {
   const [historyStayId, setHistoryStayId] = useState(null);
   const [historyByStayId, setHistoryByStayId] = useState({});
   const [feeByStayId, setFeeByStayId] = useState({});
+  const [completeStayId, setCompleteStayId] = useState(null);
+  const [loyaltyCode, setLoyaltyCode] = useState("");
+  const [completeResultByStayId, setCompleteResultByStayId] = useState({});
+  const [reportDate, setReportDate] = useState("");
+  const [reportData, setReportData] = useState(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState("");
+  const reportRequestSequence = useRef(0);
 
   function beginStayOperation(stayId, operation) {
     if (stayOperationsRef.current.has(stayId)) return false;
@@ -116,6 +124,7 @@ export default function App() {
       .then((data) => {
         const systemToday = data?.today || "2026-12-20";
         setToday(systemToday);
+        setReportDate((current) => current || systemToday);
         setForm((current) =>
           current.checkInDate ? current : { ...current, checkInDate: systemToday },
         );
@@ -174,6 +183,7 @@ export default function App() {
 
   function openReschedule(stay) {
     if (stayOperationsRef.current.has(stay.id)) return;
+    setCompleteStayId(null);
     setRescheduleStayId(stay.id);
     setNewCheckInDate("");
   }
@@ -210,6 +220,63 @@ export default function App() {
       setBanner({ type: "err", text: error.message });
     } finally {
       endStayOperation(stayId);
+    }
+  }
+
+  function openComplete(stay) {
+    if (stayOperationsRef.current.has(stay.id)) return;
+    setRescheduleStayId(null);
+    setCompleteStayId(stay.id);
+    setLoyaltyCode("");
+  }
+
+  async function handleComplete(event, stayId) {
+    event.preventDefault();
+    if (!beginStayOperation(stayId, "complete")) return;
+    setBanner(null);
+    try {
+      const code = loyaltyCode.trim();
+      const body = code ? { loyaltyCode: code } : {};
+      const data = await apiFetch(`/api/stays/${stayId}/complete`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      setCompleteResultByStayId((current) => ({ ...current, [stayId]: data }));
+      setCompleteStayId(null);
+      setBanner({ type: "ok", text: `Đã hoàn tất đơn lưu trú #${stayId}.` });
+      await refreshLatestStays();
+    } catch (error) {
+      setBanner({ type: "err", text: error.message });
+    } finally {
+      endStayOperation(stayId);
+    }
+  }
+
+  async function loadReport() {
+    if (!reportDate) {
+      setReportError("Vui lòng chọn ngày báo cáo.");
+      setReportData(null);
+      return;
+    }
+    const requestSequence = ++reportRequestSequence.current;
+    setReportLoading(true);
+    setReportError("");
+    setReportData(null);
+    try {
+      const data = await apiFetch(
+        `/api/stays/report?date=${encodeURIComponent(reportDate)}`,
+      );
+      if (requestSequence !== reportRequestSequence.current) return;
+      setReportData(data);
+    } catch (error) {
+      if (requestSequence !== reportRequestSequence.current) return;
+      setReportData(null);
+      setReportError(error.message);
+    } finally {
+      if (requestSequence === reportRequestSequence.current) {
+        setReportLoading(false);
+      }
     }
   }
 
@@ -344,6 +411,14 @@ export default function App() {
                             >
                               Đổi lịch
                             </button>
+                            <button
+                              type="button"
+                              className="complete-button"
+                              onClick={() => openComplete(stay)}
+                              disabled={Boolean(stayOperations[stay.id])}
+                            >
+                              Hoàn tất
+                            </button>
                           </div>
                         ) : (
                           <span>-</span>
@@ -388,6 +463,48 @@ export default function App() {
                         </td>
                       </tr>
                     )}
+                    {completeStayId === stay.id && (
+                      <tr>
+                        <td colSpan="11">
+                          <form
+                            className="complete-inline"
+                            onSubmit={(event) => handleComplete(event, stay.id)}
+                          >
+                            <label htmlFor={`loyalty-${stay.id}`}>Mã giảm giá (không bắt buộc)</label>
+                            <input
+                              id={`loyalty-${stay.id}`}
+                              value={loyaltyCode}
+                              onChange={(event) => setLoyaltyCode(event.target.value)}
+                              placeholder="Ví dụ: PAW10"
+                            />
+                            <button type="submit" disabled={stayOperations[stay.id] === "complete"}>
+                              {stayOperations[stay.id] === "complete" ? "Đang hoàn tất..." : "Xác nhận hoàn tất"}
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary"
+                              onClick={() => setCompleteStayId(null)}
+                              disabled={Boolean(stayOperations[stay.id])}
+                            >
+                              Hủy
+                            </button>
+                          </form>
+                        </td>
+                      </tr>
+                    )}
+                    {completeResultByStayId[stay.id] && (
+                      <tr>
+                        <td colSpan="11">
+                          <div className="completion-result">
+                            <strong>Kết quả hoàn tất đơn #{stay.id}</strong>
+                            <span>Tổng tiền: {formatVnd(completeResultByStayId[stay.id].totalPrice)}</span>
+                            <span>Phí đổi: {formatVnd(completeResultByStayId[stay.id].totalFee)}</span>
+                            <span>Giảm giá: {formatVnd(completeResultByStayId[stay.id].discount)}</span>
+                            <span>Thành tiền: {formatVnd(completeResultByStayId[stay.id].finalAmount)}</span>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
                   </Fragment>
                 ))
               )}
@@ -422,6 +539,57 @@ export default function App() {
                 Chưa có lịch sử đổi lịch được tải trong phiên hiện tại.
               </p>
             )}
+          </div>
+        )}
+      </div>
+
+      <div className="card report-card">
+        <h3>Báo cáo doanh thu và công suất</h3>
+        <div className="report-controls">
+          <input
+            type="date"
+            value={reportDate}
+            onChange={(event) => {
+              setReportDate(event.target.value);
+              reportRequestSequence.current += 1;
+              setReportData(null);
+              setReportError("");
+              setReportLoading(false);
+            }}
+          />
+          <button type="button" onClick={loadReport} disabled={reportLoading || !reportDate}>
+            {reportLoading ? "Đang tải..." : "Xem báo cáo"}
+          </button>
+        </div>
+        {reportLoading && <p className="report-message">Đang tải báo cáo...</p>}
+        {!reportLoading && reportError && (
+          <p className="report-message report-error">{reportError}</p>
+        )}
+        {!reportLoading && !reportError && !reportData && (
+          <p className="report-message">Chưa có dữ liệu báo cáo cho ngày đã chọn.</p>
+        )}
+        {!reportLoading && !reportError && reportData && (
+          <div className="report-content">
+            <h4>Ngày báo cáo: {reportData.date ?? reportDate}</h4>
+            <div className="capacity-grid">
+              <div className="metric-card">
+                <strong>SMALL</strong>
+                <span>{reportData.smallUsedCapacity ?? 0} / 4 đã dùng</span>
+                <span>{reportData.smallAvailableCapacity ?? 0} còn trống</span>
+              </div>
+              <div className="metric-card">
+                <strong>LARGE</strong>
+                <span>{reportData.largeUsedCapacity ?? 0} / 4 đã dùng</span>
+                <span>{reportData.largeAvailableCapacity ?? 0} còn trống</span>
+              </div>
+            </div>
+            <div className="report-metrics">
+              <div><span>Số đơn hoàn tất</span><strong>{reportData.completedCount ?? 0}</strong></div>
+              <div><span>Tổng totalPrice</span><strong>{formatVnd(reportData.grossTotalPrice)}</strong></div>
+              <div><span>Tổng phí đổi</span><strong>{formatVnd(reportData.totalFee)}</strong></div>
+              <div><span>Tổng giảm giá</span><strong>{formatVnd(reportData.totalDiscount)}</strong></div>
+              <div><span>Doanh thu thực tế</span><strong>{formatVnd(reportData.finalAmountRevenue)}</strong></div>
+            </div>
           </div>
         )}
       </div>

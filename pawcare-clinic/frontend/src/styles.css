@@ -49,6 +49,7 @@ th { background: #f1f5f9; }
 .table-message { text-align: center; color: #64748b; padding: 18px; }
 .action-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
 .action-buttons button { font-size: 12px; padding: 6px 8px; }
+.action-buttons .complete-button { background: #15803d; }
 .history-button {
   background: #e2e8f0;
   color: #334155;
@@ -85,6 +86,60 @@ th { background: #f1f5f9; }
   border-radius: 6px;
 }
 .history-empty { color: #64748b; }
+.complete-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  background: #f0fdf4;
+  border-radius: 8px;
+}
+.complete-inline label { font-weight: 700; }
+.completion-result {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(120px, 1fr));
+  gap: 8px;
+  padding: 10px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+}
+.report-controls {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.report-message { color: #64748b; }
+.report-error { color: #991b1b; }
+.report-content h4 { color: #991b1b; }
+.capacity-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.metric-card {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fffafa;
+}
+.report-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(140px, 1fr));
+  gap: 10px;
+}
+.report-metrics div {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.report-metrics strong { color: #991b1b; }
 .status {
   display: inline-block;
   padding: 3px 8px;
@@ -110,4 +165,9 @@ th { background: #f1f5f9; }
   .filter-row button { width: 100%; }
   .reschedule-inline { align-items: stretch; flex-direction: column; }
   .history-item { grid-template-columns: 1fr; }
+  .complete-inline { align-items: stretch; flex-direction: column; }
+  .completion-result { grid-template-columns: 1fr; }
+  .report-controls { flex-direction: column; }
+  .capacity-grid { grid-template-columns: 1fr; }
+  .report-metrics { grid-template-columns: 1fr; }
 }
